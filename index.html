@@ -33,7 +33,9 @@ label{display:block;margin:10px 0 4px;color:var(--m);font-size:14px}
 .card{display:block;text-align:left;margin:8px 0;padding:14px;min-height:64px}
 nav{position:fixed;left:0;right:0;bottom:0;display:flex;background:#0d0d0f;padding:6px 6px calc(env(safe-area-inset-bottom) + 6px);z-index:3}
 nav button{background:none;color:var(--m);font-size:12px;padding:0 2px}nav .on{color:var(--y)}
-canvas{width:100%;height:220px;background:var(--c);border-radius:14px}
+.num{font-size:26px;font-weight:900;margin:2px 0}svg{display:block;background:var(--c);border-radius:14px;margin-top:8px}
+.bar{display:flex;height:16px;border-radius:8px;overflow:hidden;background:#27272a;margin:6px 0}.freq{margin:10px 0}
+.g3{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}.g3 .num{font-size:22px}
 </style></head><body>
 <main id="app"></main>
 <nav id="nav"></nav>
@@ -50,7 +52,7 @@ const ALL={...TY,...OLD};
 const DEF={run:330,ski:270,push:180,pull:300,burpee:300,row:290,farmer:120,lunge:300,wall:360};
 const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}};
 const save=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{alert('Speichern fehlgeschlagen: Speicher voll oder gesperrt.')}};
-let W=load('hx_w',[]),A=load('hx_a',null),tab=0,view=null,fc='',ft='',chart='full',pc='Men Open',lock,ac;
+let W=load('hx_w',[]),A=load('hx_a',null),tab=0,view=null,fc='',ft='',chart='run',pc='Men Open',lock,ac;
 let S=load('hx_s',{type:'full',cat:'Men Open'});
 S.kg=S.kg||{};S.v=S.v||{};S.off=S.off||{};if(!TY[S.type])S.type='full';
 const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
@@ -186,26 +188,71 @@ if(!total||!$('#md').value)return alert('Datum und mindestens eine Zeit fehlen.'
 if(type==='custom'&&!splits.length)return alert('Bei Individuell bitte mindestens eine Split-Zeit eingeben.');
 W.push({id:Date.now()+'',date:$('#md').value+'T12:00:00.000Z',type,cat:S.cat,splits,total,done:!!x||splits.length===seq.length});save('hx_w',W);render();
 }
+let fm='',fk='',fr=0,fv='';
+const COL={'Men Open':'#FFD700','Men Pro':'#ff7a45','Women Open':'#4cc9f0','Women Pro':'#c77dff','Individuell':'#fff'};
+const sum=a=>a.reduce((x,y)=>x+y,0),avg=a=>sum(a)/a.length;
+const day=s=>new Date(s).toLocaleDateString('de-DE',{day:'2-digit',month:'2-digit',year:'2-digit'});
+const week=s=>{const d=new Date(s);return Math.floor((Date.UTC(d.getFullYear(),d.getMonth(),d.getDate())/864e5+3)/7)};
+const runs=w=>w.splits.filter(s=>s.k==='run');
+const match=w=>(!fm||(fm==='full'?w.type==='full':w.type!=='full'))&&(!fk||w.cat===fk);
+const inRange=w=>!fr||Date.now()-Date.parse(w.date)<=fr*864e5;
+function setF(k,v){const y=scrollY;if(k==='m')fm=v;if(k==='c')fk=v;if(k==='r')fr=+v;if(k==='s'){chart=v;fv=''}if(k==='v')fv=v;render();scrollTo(0,y)}
+const sel=(k,o,v,l)=>`<select aria-label="${l}" onchange="setF('${k}',this.value)">${opt(o,v)}</select>`;
+function line(series,f){
+const all=series.flatMap(s=>s.pts);
+if(!all.length)return'<p class="m">Keine Daten für diese Filter. Wähle einen größeren Zeitraum oder speichere ein Training.</p>';
+const xs=all.map(p=>Date.parse(p[0])),ys=all.map(p=>p[1]),a=Math.min(...xs),b=Math.max(...xs),lo=Math.min(...ys),hi=Math.max(...ys);
+const x=d=>a===b?180:14+(Date.parse(d)-a)/(b-a)*332,y=v=>lo===hi?90:30+(hi-v)/(hi-lo)*120;
+return`<svg viewBox="0 0 360 190" width="100%" role="img" aria-label="Verlauf" font-size="12" fill="#a1a1aa"><path d="M10 30H350M10 90H350M10 150H350" stroke="#2c2c30"/>
+<text x="10" y="18">${f(hi)}</text><text x="10" y="166">${f(lo)}</text><text x="10" y="185">${day(a)}</text><text x="350" y="185" text-anchor="end">${day(b)}</text>
+${series.map(s=>`<polyline fill="none" stroke="${s.c}" stroke-width="3" points="${s.pts.map(p=>x(p[0])+','+y(p[1])).join(' ')}"/>${s.pts.map(p=>`<circle cx="${x(p[0])}" cy="${y(p[1])}" r="5" fill="${s.c}"><title>${day(p[0])}: ${f(p[1])}</title></circle>`).join('')}`).join('')}</svg>
+${series.length>1?`<div class="m">${series.map(s=>`<span style="color:${s.c}">●</span> ${s.n}`).join('&emsp;')}</div>`:''}
+${series.every(s=>s.pts.length<2)?`<p class="m">Noch 1 weiteres Training${series.length>1?' je Kategorie':''} für Trendlinie nötig.</p>`:''}`;
+}
+const bar=(parts)=>`<div class="bar">${parts.map(([p,c])=>`<i style="width:${p}%;background:${c}"></i>`).join('')}</div>`;
 function progress(){
-app.innerHTML=`<h1>Fortschritt</h1><div class="g"><select onchange="pc=this.value;render()">${opt(cats,pc)}</select><select onchange="chart=this.value;render()">${opt({full:'Gesamtzeit Full (Standard)',...N},chart)}</select></div>
-<p><canvas id="cv"></canvas></p><div class="m">Niedriger ist schneller.</div>
+const base=W.filter(match).sort((a,b)=>Date.parse(a.date)-Date.parse(b.date)),L=base.filter(inRange);
+const full=L.filter(w=>w.type==='full'),std=full.filter(w=>w.done&&isStd(w));
+const km=sum(L.flatMap(runs).map(sd))/1000,bw=std.length?std.reduce((a,b)=>a.total<=b.total?a:b):null;
+const weeks=new Set(base.map(w=>week(w.date)));let n=week(Date.now()),streak=0;if(!weeks.has(n))n--;while(weeks.has(n--))streak++;
+const span=fr?fr/7:L.length?Math.max(1,(Date.now()-Date.parse(L[0].date))/6048e5):1;
+const kpi=(t,v,s)=>`<div class="ex"><div class="m">${t}</div><div class="num">${v}</div><div class="m">${s}</div></div>`;
+/* Diagramm 1 */
+const pts=(list,f)=>list.map(w=>[w.date,f(w)]);
+const s1=fm==='full'
+?Object.keys(COL).map(c=>({n:c,c:COL[c],pts:pts(std.filter(w=>w.cat===c),w=>w.total)})).filter(s=>s.pts.length)
+:[{n:'Pace',c:'#FFD700',pts:pts(L.filter(w=>runs(w).length),w=>sum(runs(w).map(s=>s.t))/sum(runs(w).map(sd))*1000)}];
+/* Diagramm 2 */
+const split=L.map(w=>{const r=sum(runs(w).map(s=>s.t)),s=sum(w.splits.filter(s=>ST.includes(s.k)).map(s=>s.t));return{w,r,s}}).filter(e=>e.r+e.s>0).slice(-8).reverse();
+/* Diagramm 3 */
+if(!N[chart])chart='run';
+const vars={};L.forEach(w=>w.splits.filter(s=>s.k===chart&&s.t>0).forEach(s=>{const key=sd(s)+'|'+(s.kg??'');(vars[key]=vars[key]||{d:sd(s),kg:s.kg??null,n:0}).n++}));
+const keys=Object.keys(vars).sort((a,b)=>vars[b].n-vars[a].n);if(!vars[fv])fv=keys[0]||'';
+const hits=L.map(w=>({date:w.date,t:w.splits.filter(s=>s.k===chart&&s.t>0&&sd(s)+'|'+(s.kg??'')===fv).map(s=>s.t)})).filter(h=>h.t.length);
+const times=hits.flatMap(h=>h.t),means=hits.map(h=>avg(h.t)),half=Math.floor(means.length/2);
+const tr=half?(avg(means.slice(-half))/avg(means.slice(0,half))-1)*100:null;
+const trend=tr==null?'offen':`<span class="${tr<=0?'good':'red'}">${tr>0?'+':''}${Math.round(tr)} %</span>`;
+/* Diagramm 4 */
+const ind=L.filter(w=>w.type!=='full'),freq=Object.keys(N).map(k=>[k,ind.filter(w=>w.splits.some(s=>s.k===k)).length]).sort((a,b)=>b[1]-a[1]);
+const top=Math.max(1,...freq.map(f=>f[1])),miss=freq.filter(f=>!f[1]).map(f=>N[f[0]]);
+app.innerHTML=`<h1>Fortschritt</h1>
+${sel('m',{'':'Alle Modi',...TY},fm,'Modus')}<div class="g" style="margin-top:8px">${sel('c',{'':'Alle Kategorien','Men Open':'Men Open','Men Pro':'Men Pro','Women Open':'Women Open','Women Pro':'Women Pro'},fk,'Kategorie')}${sel('r',{0:'Gesamt',30:'Letzte 30 Tage',90:'Letzte 90 Tage'},String(fr),'Zeitraum')}</div>
+<div class="g">${kpi('Workouts',L.length,`${full.length} Full, ${L.length-full.length} Individuell`)}
+${kpi('Trainingszeit',fmt(sum(L.map(w=>w.total))),`${km.toLocaleString('de-DE',{maximumFractionDigits:1})} km gelaufen`)}
+${kpi('Beste Full-Zeit',bw?fmt(bw.total):'offen',bw?esc(bw.cat):'nur Standardwerte')}
+${kpi('Streak',streak+(streak===1?' Woche':' Wochen'),`${(L.length/span).toLocaleString('de-DE',{maximumFractionDigits:1})} Trainings pro Woche`)}</div>
+<h2>${fm==='full'?'Gesamtzeit Full Hyrox':'Durchschnittliche Lauf-Pace (min/km)'}</h2>${line(s1,fmt)}
+<div class="m">Tiefer ist schneller.${fm==='full'?' Nur vollständige Läufe mit Standardwerten.':''}</div>
+<h2>Laufen und Stationen</h2><div class="m"><span style="color:#4cc9f0">●</span> Laufen&emsp;<span style="color:#FFD700">●</span> Stationen. Die letzten 8 Workouts mit Splits.</div>
+${split.map(({w,r,s})=>{const p=Math.round(r/(r+s)*100);return`<div class="ex"><div class="m">${day(w.date)}, ${title(w)}</div>${bar([[p,'#4cc9f0'],[100-p,'#FFD700']])}<div class="row" style="border:0;padding:0"><span>${fmt(r)} (${p} %)</span><span>${fmt(s)} (${100-p} %)</span></div></div>`}).join('')||'<p class="m">Noch keine Splits in diesem Filter.</p>'}
+<h2>Stations-Analyse</h2>${sel('s',N,chart,'Station')}
+${keys.length?`<div style="margin-top:8px">${sel('v',Object.fromEntries(keys.map(k=>[k,spec(chart,vars[k].d,vars[k].kg)+` (${vars[k].n}×)`])),fv,'Variante')}</div>`:''}
+${line(hits.length?[{n:N[chart],c:'#FFD700',pts:hits.map(h=>[h.date,avg(h.t)])}]:[],fmt)}
+${times.length?`<div class="g3">${kpi('PR',fmt(Math.min(...times)),'')}${kpi('Schnitt',fmt(avg(times)),'')}${kpi('Trend',trend,'')}</div><div class="m">Ein Punkt je Workout (Mittelwert). Trend: neuere Hälfte gegenüber älterer, Minus heißt schneller.</div>`:''}
+<h2>Trainings-Fokus (Individuell)</h2>
+${fm==='full'?'<p class="m">Stelle den Modus auf Alle oder Individuell.</p>':!ind.length?'<p class="m">Noch keine individuellen Workouts in diesem Filter.</p>':freq.map(([k,c])=>`<div class="freq"><div class="row" style="border:0;padding:0"><span>${N[k]}</span><b class="${c?'':'red'}">${c?c+'×':'ausgelassen'}</b></div>${bar([[c/top*100,'#FFD700']])}</div>`).join('')+(miss.length?`<p class="red">Bisher ausgelassen: ${miss.join(', ')}</p>`:'')}
 <h2>Backup</h2><button class="y" onclick="exportJSON()">Backup exportieren (JSON)</button><p><button onclick="exportCSV()">CSV für Excel exportieren</button></p>
 <label>Backup importieren</label><input type="file" accept=".json,application/json" onchange="importJSON(this.files[0])" style="padding:15px">`;
-draw();
-}
-function draw(){
-const d=W.filter(w=>w.cat===pc).sort((a,b)=>a.date.localeCompare(b.date)).flatMap(w=>{
-if(chart==='full')return w.type==='full'&&w.done&&isStd(w)?[[w.date,w.total]]:[];
-const v=w.splits.filter(s=>s.k===chart&&sd(s)===stdD(chart,pc)&&(s.kg??null)===stdKg(chart,pc)).map(s=>s.t);return v.length?[[w.date,v.reduce((a,b)=>a+b)/v.length]]:[]});
-const c=$('#cv'),r=devicePixelRatio,wd=c.clientWidth,h=220,x=c.getContext('2d');
-c.width=wd*r;c.height=h*r;x.scale(r,r);x.font='12px system-ui';x.fillStyle='#a1a1aa';
-if(!d.length)return x.fillText('Noch keine Daten für diese Auswahl.',16,110);
-const v=d.map(p=>p[1]),lo=Math.min(...v),hi=Math.max(...v),px=i=>d.length<2?wd/2:20+i*(wd-40)/(d.length-1),py=t=>hi===lo?110:35+(hi-t)/(hi-lo)*150;
-x.fillText('Langsamste '+fmt(hi),12,18);x.fillText('Beste '+fmt(lo),12,210);
-const day=s=>new Date(s).toLocaleDateString('de-DE',{day:'2-digit',month:'2-digit'});
-x.textAlign='right';x.fillText(day(d[0][0])+' bis '+day(d.at(-1)[0]),wd-12,210);
-x.strokeStyle=x.fillStyle='#FFD700';x.lineWidth=3;x.beginPath();v.forEach((t,i)=>x.lineTo(px(i),py(t)));x.stroke();
-v.forEach((t,i)=>{x.beginPath();x.arc(px(i),py(t),4,0,7);x.fill()});
 }
 async function file(name,text,type){
 const f=new File([text],name,{type});
