@@ -1,4 +1,4 @@
-const CACHE = 'hyrox-v1'; // bei jedem Update hochzählen
+const CACHE = 'hyrox-v2'; // bei jedem Update hochzählen
 const FILES = ['./', './index.html', './manifest.json'];
 
 self.addEventListener('install', e => {
