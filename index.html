@@ -29,6 +29,9 @@ label{display:block;margin:10px 0 4px;color:var(--m);font-size:14px}
 .sw{appearance:none;-webkit-appearance:none;width:60px;min-height:36px;height:36px;border-radius:18px;background:#3f3f46;padding:0;flex:none;position:relative}
 .sw:after{content:"";position:absolute;top:3px;left:3px;width:30px;height:30px;border-radius:50%;background:#fff}
 .sw:checked{background:var(--y)}.sw:checked:after{left:27px}
+.item{display:flex;align-items:center;gap:10px}.item input,.pick input{width:30px;min-height:30px;height:30px;flex:none;accent-color:var(--y)}
+.pick{display:flex;align-items:center;gap:10px;min-height:48px;color:#fff;font-size:17px}
+textarea{width:100%;height:180px;background:var(--c);color:#fff;border:0;border-radius:14px;padding:10px;font:16px ui-monospace,monospace}
 .tap{touch-action:manipulation;user-select:none;-webkit-user-select:none}.tap:active{filter:brightness(.75)}
 .big{min-height:150px;font-size:28px;margin:14px 0}
 .card{display:block;text-align:left;margin:8px 0;padding:14px;min-height:64px}
@@ -87,7 +90,7 @@ function render(){
 $('#nav').innerHTML=['⏱<br>Training','🏋️<br>Stationen','📋<br>Historie','📈<br>Fortschritt'].map((t,i)=>`<button class="${i===tab?'on':''}" onclick="go(${i})">${t}</button>`).join('');
 [train,stations,history_,progress][tab]();
 }
-function go(i){tab=i;view=null;E=null;render();scrollTo(0,0)}
+function go(i){tab=i;view=null;E=null;picking=false;picked.clear();pending=null;render();scrollTo(0,0)}
 function set(k,v){S[k]=v;if(k==='cat'){S.kg={};delete S.v.wall}save('hx_s',S);render()}
 function num(o,k,el){const v=+el.value;if(el.value!==''&&(o==='kg'?v>=0:v>0))S[o][k]=v;else delete S[o][k];el.value=o==='kg'?kgOf(k):dOf(k);save('hx_s',S)}
 function toggle(k,on){S.off[k]=!on;save('hx_s',S);render()}
@@ -216,6 +219,45 @@ const w=W.find(x=>x.id===E.id);
 Object.assign(w,{done:E.done,total,splits:E.rows.map(r=>r.k==='emom'?{k:r.k,t:rowT(r),kg:r.kg}:{k:r.k,t:rowT(r),d:r.d,kg:WK.includes(r.k)?r.kg:null})});
 save('hx_w',W);E=null;render();scrollTo(0,0);
 }
+let picking=false,picked=new Set(),pending=null,shown=[];
+const mmss=s=>{s=Math.round(s);return String(s/60|0).padStart(2,'0')+':'+String(s%60).padStart(2,'0')};
+function syncText(w){
+const iso=new Date(w.date).toLocaleDateString('sv');
+const exercises=w.splits.filter(s=>N[s.k]).map(s=>({name:s.k==='run'?'Laufen':N[s.k],distance:s.k==='wall'?null:sd(s),weight:s.kg??null,reps:s.k==='wall'?sd(s):null,time:mmss(s.t)}));
+return'HYROX_SYNC_START\n'+JSON.stringify({date:iso,dateDE:iso.split('-').reverse().join('.'),mode:w.type==='full'?'Full Hyrox':'Individuell',category:w.cat,totalTime:mmss(w.total),exercises},null,2)+'\nHYROX_SYNC_END';
+}
+async function copySync(){
+const t=syncText(W.find(x=>x.id===view)),out=$('#sync');
+try{await navigator.clipboard.writeText(t);out.innerHTML='<p class="good" role="status">Kopiert! Jetzt in Health & Lift einfügen</p>'}
+catch{out.innerHTML=`<p role="status">Automatisches Kopieren blockiert. Text gedrückt halten und kopieren:</p><textarea id="st" readonly>${esc(t)}</textarea>`;$('#st').select()}
+}
+function redraw(){const y=scrollY;render();scrollTo(0,y)}
+function pickOne(id,on){on?picked.add(id):picked.delete(id);redraw()}
+function pickAll(on){picked=new Set(on?shown.map(w=>w.id):[]);redraw()}
+function exportPicked(csv){const l=shown.filter(w=>picked.has(w.id));if(!l.length)return alert('Bitte zuerst mindestens ein Workout auswählen.');csv?exportCSV(l):exportJSON(l)}
+function backupBox(){
+return`<h2>Datensicherung & Export</h2>
+<div class="ex"><button onclick="picking=!picking;picked.clear();redraw()">${picking?'Auswahl beenden':'Workouts auswählen'}</button>
+${picking?`<label class="pick"><input type="checkbox" ${shown.length&&shown.every(w=>picked.has(w.id))?'checked':''} onchange="pickAll(this.checked)">Alle auswählen</label><p class="m">${shown.filter(w=>picked.has(w.id)).length} ausgewählt. Die Häkchen stehen oben neben den Workouts.</p><div class="g"><button onclick="exportPicked()">Auswahl als JSON</button><button onclick="exportPicked(true)">Auswahl als CSV</button></div>`:''}</div>
+<button class="y" onclick="exportJSON()">Alle Daten sichern (JSON)</button><p><button onclick="exportCSV()">Alle als CSV (Excel)</button></p>
+<button onclick="$('#imp').click()">Backup wiederherstellen (JSON importieren)</button><input type="file" id="imp" accept=".json,application/json" hidden onchange="importJSON(this.files[0])">
+${pending?`<div class="ex" role="alertdialog"><p>${pending.length} Workouts im Backup gefunden. Wie importieren?</p><button class="y" onclick="applyImport(false)">Ergänzen (nichts löschen)</button><p><button class="red" onclick="applyImport(true)">Bestehende Daten überschreiben</button></p><button onclick="pending=null;redraw()">Abbrechen</button></div>`:''}`;
+}
+async function importJSON(f){
+if(!f)return;
+try{
+const list=JSON.parse(await f.text()).workouts;
+const ok=list.filter(w=>/^\d+$/.test(w.id)&&ALL[w.type]&&CATS[w.cat]&&!isNaN(Date.parse(w.date))&&w.total>0&&Array.isArray(w.splits)&&w.splits.every(s=>(N[s.k]||s.k==='emom')&&s.t>=0&&(s.d==null||(typeof s.d==='number'&&s.d>0))&&(s.kg==null||typeof s.kg==='number')));
+if(!ok.length)throw 0;
+pending=[...new Map(ok.map(w=>[String(w.id),{...w,id:String(w.id),date:new Date(w.date).toISOString()}])).values()];
+}catch{pending=null;alert('Import fehlgeschlagen: Keine gültigen Hyrox-Workouts in der Datei.')}
+redraw();$('[role=alertdialog]')?.scrollIntoView({block:'center'});
+}
+function applyImport(replace){
+if(replace&&!confirm(`Alle ${W.length} vorhandenen Workouts durch ${pending.length} aus dem Backup ersetzen?`))return;
+const ids=new Set(W.map(w=>w.id)),add=replace?pending:pending.filter(w=>!ids.has(w.id));
+W=replace?add:W.concat(add);save('hx_w',W);pending=null;picked.clear();alert(add.length+' Workouts importiert.');redraw();
+}
 function history_(){
 const w=W.find(x=>x.id===view);
 if(E&&E.id===view&&w)return editView();
@@ -223,12 +265,13 @@ if(w){const b=bestTotal(w);let r=0;
 app.innerHTML=`<button onclick="view=null;render()">Zurück</button><h1>${title(w)}</h1><div class="m">${new Date(w.date).toLocaleString('de-DE')}, ${esc(w.cat)}${w.done?'':', abgebrochen'}</div>
 <div class="time">${fmt(w.total)}</div>${w.done&&b!=null?`<p>Zur Bestzeit: ${diff(w.total,b)}</p>`:''}
 ${w.splits.map((s,i)=>`<div class="row"><div>${i+1}. ${label(s.k,sd(s),s.kg)}${s.k==='run'?' #'+ ++r:''}</div><div style="text-align:right"><b>${fmt(s.t)}</b><br>${s.k==='emom'?'':diff(s.t,best(s.k,w.cat,sd(s),s.kg??null,w.id))}</div></div>`).join('')}
-<p><button class="y" onclick="edit()">Workout bearbeiten</button></p><button class="red" onclick="del()">Workout löschen</button>`;return}
+<p><button class="y" onclick="edit()">Workout bearbeiten</button></p><p><button class="y" onclick="copySync()">📋 Für Health & Lift kopieren</button></p><div id="sync"></div><button class="red" onclick="del()">Workout löschen</button>`;return}
 const list=W.filter(x=>(!fc||x.cat===fc)&&(!ft||x.type===ft)).sort((a,b)=>b.date.localeCompare(a.date));
 const types={...TY};W.forEach(x=>types[x.type]=ALL[x.type]);
 app.innerHTML=`<h1>Historie</h1><div class="g"><select onchange="fc=this.value;render()">${opt({'':'Alle Kategorien',...cats},fc)}</select><select onchange="ft=this.value;render()">${opt({'':'Alle Arten',...types},ft)}</select></div>
 <p><button class="y" onclick="manual(S.type)">Training nachtragen</button></p>
-${list.map(x=>`<button class="card" onclick="view='${x.id}';render();scrollTo(0,0)">${title(x)}, ${fmt(x.total)}<br><span class="m">${new Date(x.date).toLocaleDateString('de-DE')}, ${esc(x.cat)}</span></button>`).join('')||'<p class="m">Noch keine Workouts. Starte ein Training oder trage eines nach.</p>'}`;
+${(shown=list).map(x=>`<div class="item">${picking?`<input type="checkbox" aria-label="Workout auswählen" ${picked.has(x.id)?'checked':''} onchange="pickOne('${x.id}',this.checked)">`:''}<button class="card" onclick="view='${x.id}';render();scrollTo(0,0)">${title(x)}, ${fmt(x.total)}<br><span class="m">${new Date(x.date).toLocaleDateString('de-DE')}, ${esc(x.cat)}</span></button></div>`).join('')||'<p class="m">Noch keine Workouts. Starte ein Training oder trage eines nach.</p>'}
+${backupBox()}`;
 }
 function del(){if(confirm('Workout endgültig löschen?')){W=W.filter(x=>x.id!==view);save('hx_w',W);view=null;render()}}
 function manual(type){
@@ -312,9 +355,7 @@ ${keys.length?`<div style="margin-top:8px">${sel('v',Object.fromEntries(keys.map
 ${line(hits.length?[{n:N[chart],c:'#FFD700',pts:hits.map(h=>[h.date,avg(h.t)])}]:[],fmt)}
 ${times.length?`<div class="g3">${kpi('PR',fmt(Math.min(...times)),'')}${kpi('Schnitt',fmt(avg(times)),'')}${kpi('Trend',trend,'')}</div><div class="m">Ein Punkt je Workout (Mittelwert). Trend: neuere Hälfte gegenüber älterer, Minus heißt schneller.</div>`:''}
 <h2>Trainings-Fokus (Individuell)</h2>
-${fm==='full'?'<p class="m">Stelle den Modus auf Alle oder Individuell.</p>':!ind.length?'<p class="m">Noch keine individuellen Workouts in diesem Filter.</p>':freq.map(([k,c])=>`<div class="freq"><div class="row" style="border:0;padding:0"><span>${N[k]}</span><b class="${c?'':'red'}">${c?c+'×':'ausgelassen'}</b></div>${bar([[c/top*100,'#FFD700']])}</div>`).join('')+(miss.length?`<p class="red">Bisher ausgelassen: ${miss.join(', ')}</p>`:'')}
-<h2>Backup</h2><button class="y" onclick="exportJSON()">Backup exportieren (JSON)</button><p><button onclick="exportCSV()">CSV für Excel exportieren</button></p>
-<label>Backup importieren</label><input type="file" accept=".json,application/json" onchange="importJSON(this.files[0])" style="padding:15px">`;
+${fm==='full'?'<p class="m">Stelle den Modus auf Alle oder Individuell.</p>':!ind.length?'<p class="m">Noch keine individuellen Workouts in diesem Filter.</p>':freq.map(([k,c])=>`<div class="freq"><div class="row" style="border:0;padding:0"><span>${N[k]}</span><b class="${c?'':'red'}">${c?c+'×':'ausgelassen'}</b></div>${bar([[c/top*100,'#FFD700']])}</div>`).join('')+(miss.length?`<p class="red">Bisher ausgelassen: ${miss.join(', ')}</p>`:'')}`;
 }
 async function file(name,text,type){
 const f=new File([text],name,{type});
@@ -322,20 +363,11 @@ if(navigator.canShare?.({files:[f]})){try{await navigator.share({files:[f]});ret
 const a=document.createElement('a');a.href=URL.createObjectURL(f);a.download=name;a.click();
 }
 const today=()=>new Date().toLocaleDateString('sv');
-function exportJSON(){file(`hyrox-backup-${today()}.json`,JSON.stringify({version:1,workouts:W}),'application/json')}
-function exportCSV(){
+function exportJSON(list=W){file(`hyrox-backup-${today()}.json`,JSON.stringify({version:1,workouts:list}),'application/json')}
+function exportCSV(list=W){
 const rows=[['Datum','Art','Kategorie','Gesamtzeit','Abschnitt','Station','Zeit','Sekunden','Distanz m / Wdh.','kg']];
-W.forEach(w=>(w.splits.length?w.splits:[null]).forEach((s,i)=>rows.push([w.date.slice(0,10),title(w),w.cat,fmt(w.total),s?i+1:'',s?N[s.k]||'Intervall':'',s?fmt(s.t):'',s?String(s.t.toFixed(1)).replace('.',','):'',s&&N[s.k]?sd(s):'',s?.kg??''])));
+list.forEach(w=>(w.splits.length?w.splits:[null]).forEach((s,i)=>rows.push([w.date.slice(0,10),title(w),w.cat,fmt(w.total),s?i+1:'',s?N[s.k]||'Intervall':'',s?fmt(s.t):'',s?String(s.t.toFixed(1)).replace('.',','):'',s&&N[s.k]?sd(s):'',s?.kg??''])));
 file(`hyrox-${today()}.csv`,'\ufeff'+rows.map(r=>r.join(';')).join('\r\n'),'text/csv');
-}
-async function importJSON(f){
-try{
-const list=JSON.parse(await f.text()).workouts;
-const ok=list.filter(w=>/^\d+$/.test(w.id)&&ALL[w.type]&&CATS[w.cat]&&!isNaN(Date.parse(w.date))&&w.total>0&&Array.isArray(w.splits)&&w.splits.every(s=>(N[s.k]||s.k==='emom')&&s.t>=0&&(s.d==null||(typeof s.d==='number'&&s.d>0))&&(s.kg==null||typeof s.kg==='number')));
-const ids=new Set(W.map(w=>w.id)),neu=ok.filter(w=>!ids.has(w.id)).map(w=>({...w,date:new Date(w.date).toISOString()}));
-W.push(...neu);save('hx_w',W);alert(neu.length+' Workouts importiert.');
-}catch{alert('Import fehlgeschlagen: Das ist kein Hyrox-Backup.')}
-render();
 }
 (()=>{const c=document.createElement('canvas');c.width=c.height=180;const x=c.getContext('2d');x.fillStyle='#000';x.fillRect(0,0,180,180);x.fillStyle='#FFD700';x.scale(1.8,1.8);x.fill(new Path2D('M22 20h16v22h24V20h16v60H62V57H38v23H22z'));$('#touch').href=c.toDataURL()})();
 if(A&&!A.d)A.d=A.seq.map(k=>DIST[k]);
