@@ -29,6 +29,7 @@ label{display:block;margin:10px 0 4px;color:var(--m);font-size:14px}
 .sw{appearance:none;-webkit-appearance:none;width:60px;min-height:36px;height:36px;border-radius:18px;background:#3f3f46;padding:0;flex:none;position:relative}
 .sw:after{content:"";position:absolute;top:3px;left:3px;width:30px;height:30px;border-radius:50%;background:#fff}
 .sw:checked{background:var(--y)}.sw:checked:after{left:27px}
+.tap{touch-action:manipulation;user-select:none;-webkit-user-select:none}.tap:active{filter:brightness(.75)}
 .big{min-height:150px;font-size:28px;margin:14px 0}
 .card{display:block;text-align:left;margin:8px 0;padding:14px;min-height:64px}
 nav{position:fixed;left:0;right:0;bottom:0;display:flex;background:#0d0d0f;padding:6px 6px calc(env(safe-area-inset-bottom) + 6px);z-index:3}
@@ -86,7 +87,7 @@ function render(){
 $('#nav').innerHTML=['⏱<br>Training','🏋️<br>Stationen','📋<br>Historie','📈<br>Fortschritt'].map((t,i)=>`<button class="${i===tab?'on':''}" onclick="go(${i})">${t}</button>`).join('');
 [train,stations,history_,progress][tab]();
 }
-function go(i){tab=i;view=null;render();scrollTo(0,0)}
+function go(i){tab=i;view=null;E=null;render();scrollTo(0,0)}
 function set(k,v){S[k]=v;if(k==='cat'){S.kg={};delete S.v.wall}save('hx_s',S);render()}
 function num(o,k,el){const v=+el.value;if(el.value!==''&&(o==='kg'?v>=0:v>0))S[o][k]=v;else delete S[o][k];el.value=o==='kg'?kgOf(k):dOf(k);save('hx_s',S)}
 function toggle(k,on){S.off[k]=!on;save('hx_s',S);render()}
@@ -112,15 +113,16 @@ if(document.activeElement)document.activeElement.blur();
 const seq=plan(S.type);
 if(!seq.length)return alert('Bitte mindestens eine Übung aktivieren.');
 A={type:S.type,cat:S.cat,seq,d:seq.map(dOf),kg:seq.map(kgOf),splits:[],start:Date.now(),mark:0,paused:0};
-save('hx_a',A);wake();render();
+lastTap=Date.now();save('hx_a',A);wake();render();
 }
 const elapsed=()=>((A.paused||Date.now())-A.start)/1000;
 function live(){
 const i=A.splits.length,k=A.seq[i],nx=A.seq[i+1];
 app.innerHTML=`<h1>${label(k,A.d[i],A.kg[i])}</h1><div class="m">Abschnitt ${i+1} von ${A.seq.length}${nx?', danach '+label(nx,A.d[i+1],A.kg[i+1]):''}</div>
 <div class="time" id="seg"></div><div class="row">Gesamtzeit<b id="tot"></b></div><div class="row">Geschätzte Zielzeit<b id="est"></b></div>
-<button class="y big" onclick="split()">${nx?'Nächster Split / Runde':'Ziel erreicht'}</button>
-<div class="g"><button onclick="pause()">${A.paused?'Weiter':'Pause'}</button><button onclick="undo()">Split zurück</button><button onclick="finish(false)">Beenden & speichern</button><button class="red" onclick="if(confirm('Training verwerfen?'))stop()">Verwerfen</button></div>`;
+<button class="y big tap" onclick="split()">${nx?'Nächster Split / Runde':'Ziel erreicht'}</button>
+${i?'<button style="margin:0 0 14px;min-height:48px" onclick="undo()">Letzten Split rückgängig</button>':''}
+<div class="g"><button onclick="pause()">${A.paused?'Weiter':'Pause'}</button><button onclick="finish(false)">Beenden & speichern</button><button class="red" onclick="if(confirm('Training verwerfen?'))stop()">Verwerfen</button></div>`;
 tick();
 }
 function tick(){
@@ -134,17 +136,17 @@ $('#est').textContent=fmt(A.mark+Math.max(seg,ref(i))+A.seq.slice(i+1).reduce((a
 function split(){
 if(A.paused)return;
 const t=elapsed(),i=A.splits.length;
-if(t-A.mark<1)return;
+if(Date.now()-lastTap<800)return;lastTap=Date.now();
 A.splits.push({k:A.seq[i],t:t-A.mark,d:A.d[i],kg:A.kg[i]});A.mark=t;save('hx_a',A);
 navigator.vibrate?.(80);
 A.splits.length===A.seq.length?finish(true):render();
 }
 function pause(){if(A.paused){A.start+=Date.now()-A.paused;A.paused=0}else A.paused=Date.now();save('hx_a',A);render()}
-function undo(){const s=A.splits.pop();if(s){A.mark-=s.t;save('hx_a',A);render()}}
+function undo(){if(Date.now()-lastUndo<800)return;lastUndo=Date.now();const s=A.splits.pop();if(s){A.mark-=s.t;save('hx_a',A);render()}}
 function stop(){A=null;save('hx_a',A);lock?.release();render()}
 function finish(done){
 if(!done&&!A.splits.length)return alert('Noch kein Split erfasst.');
-const w={id:Date.now()+'',date:new Date(A.start).toISOString(),type:A.type,cat:A.cat,splits:A.splits,total:elapsed(),done};
+const w={id:Date.now()+'',date:new Date(A.start).toISOString(),type:A.type,cat:A.cat,splits:A.splits,plan:A.seq.map((k,i)=>[k,A.d[i],A.kg[i]]),total:elapsed(),done};
 W.push(w);save('hx_w',W);stop();tab=2;view=w.id;render();
 }
 function stations(){
@@ -155,13 +157,73 @@ W.filter(w=>k==='run'||w.cat===pc).forEach(w=>w.splits.filter(s=>s.k===k&&s.t>0)
 return[...seen.values()].map(([d,kg],i)=>{const b=best(k,pc,d,kg);return`<div class="row"><div>${i?'<span class="m">Variante</span> ':''}${label(k,d,kg)}</div><b class="${b?'':'m'}">${b?fmt(b):'offen'}</b></div>`}).join('')}).join('')}
 <p class="m">Jede Kombination aus Distanz bzw. Wiederholungen und Gewicht hat ihre eigene Bestzeit. Lauf-Bestzeiten gelten für alle Kategorien.</p>`;
 }
+let E=null,lastTap=0,lastUndo=0;
+function edit(){
+const w=W.find(x=>x.id===view);
+E={id:w.id,done:w.done,mode:'keep',total:w.total,ts:fmt(w.total),rows:w.splits.map(s=>({k:s.k,d:s.k==='emom'?null:sd(s),kg:s.kg??null,t:s.t,s:fmt(s.t)}))};
+render();scrollTo(0,0);
+}
+const rowT=r=>r.s===fmt(r.t)?r.t:parse(r.s);
+const sumE=()=>sum(E.rows.map(rowT));
+const totalE=()=>E.mode==='sum'?sumE():E.ts===fmt(E.total)?E.total:parse(E.ts);
+function rest(){
+const el=$('#rest');if(!el)return;const r=totalE()-sumE();
+el.innerHTML=E.mode==='sum'?`Gesamtzeit aus Splits: <b>${fmt(sumE())}</b>`:r<-.5?`<span class="red">Splits liegen ${fmt(-r)} über der Gesamtzeit.</span>`:`Restzeit ohne Split: <b>${fmt(Math.max(0,r))}</b>`;
+}
+function take(i){
+const r=E.rows[i],v=totalE()-sumE()+rowT(r);
+if(v<.5)return alert('Keine Restzeit übrig. Prüfe die Gesamtzeit.');
+r.t=v;r.s=fmt(v);render();
+}
+function fresh(k,w){
+const same=E.rows.find(r=>r.k===k);
+return{k,d:same?same.d:stdD(k,w.cat),kg:same?same.kg:stdKg(k,w.cat),t:0,s:'',neu:true};
+}
+function addRow(){
+const w=W.find(x=>x.id===E.id);
+let p=Array.isArray(w.plan)&&w.plan.every(a=>N[a[0]]&&typeof a[1]==='number'&&(a[2]==null||typeof a[2]==='number'))?w.plan:null;
+if(!p&&w.type==='full')p=ST.flatMap(s=>['run',s]).map(k=>[k]);
+let i=p?p.findIndex((a,n)=>E.rows[n]?.k!==a[0]):-1,row;
+if(i<0){i=E.rows.length;row=fresh('wall',w)}else{row=fresh(p[i][0],w);if(p[i][1])[row.d,row.kg]=[p[i][1],p[i][2]??null]}
+E.rows.splice(i,0,row);render();
+}
+function station(i,k){const w=W.find(x=>x.id===E.id);E.rows[i]={...fresh(k,w),s:E.rows[i].s,t:E.rows[i].t};render()}
+function move(i,to){const[r]=E.rows.splice(i,1);E.rows.splice(to,0,r);render()}
+function drop(i){E.rows.splice(i,1);render()}
+function editView(){
+const num=(i,f,l,v)=>`<div><label>${l}</label><input type="number" inputmode="decimal" min="0" value="${v??''}" onchange="E.rows[${i}].${f}=+this.value"></div>`;
+app.innerHTML=`<h1>Bearbeiten</h1>
+<label>Status</label><select onchange="E.done=this.value==='1'">${opt({1:'abgeschlossen',0:'abgebrochen'},E.done?'1':'0')}</select>
+<label>Gesamtzeit</label><select onchange="E.mode=this.value;render()">${opt({keep:'Manuell / beibehalten',sum:'Automatisch aus Splits'},E.mode)}</select>
+${E.mode==='keep'?`<input aria-label="Gesamtzeit" style="margin-top:8px" inputmode="numbers-and-punctuation" value="${esc(E.ts)}" oninput="E.ts=this.value;rest()">`:''}
+<p id="rest"></p>
+${E.rows.map((r,i)=>`<div class="ex"><div class="head"><span>${i+1}. ${label(r.k,r.d,r.kg)}</span></div>
+${r.neu?`<label>Station</label><select onchange="station(${i},this.value)">${opt(N,r.k)}</select><label>Position</label><select onchange="move(${i},+this.value)">${opt(Object.fromEntries(E.rows.map((_,n)=>[n,'An Stelle '+(n+1)])),String(i))}</select>
+<div class="g">${num(i,'d',r.k==='wall'?'Wiederholungen':'Distanz (m)',r.d)}${WK.includes(r.k)?num(i,'kg','Gewicht (kg)',r.kg):''}</div>`:''}
+<label>Zeit (mm:ss)</label><input aria-label="Zeit Split ${i+1}" inputmode="numbers-and-punctuation" placeholder="mm:ss" value="${esc(r.s)}" oninput="E.rows[${i}].s=this.value;rest()">
+<div class="g" style="margin-top:8px">${E.mode==='keep'?`<button onclick="take(${i})">Rest übernehmen</button>`:''}<button class="red" onclick="drop(${i})">Entfernen</button></div></div>`).join('')}
+<p><button onclick="addRow()">+ Fehlende Station / Split hinzufügen</button></p>
+<button class="y" onclick="saveEdit()">Änderungen speichern</button><p><button onclick="E=null;render()">Abbrechen</button></p>`;
+rest();
+}
+function saveEdit(){
+if(E.rows.some(r=>!(rowT(r)>0)))return alert('Jeder Split braucht eine Zeit im Format mm:ss.');
+if(E.rows.some(r=>r.k!=='emom'&&(!(r.d>0)||(WK.includes(r.k)&&!(r.kg>=0&&r.kg!==null)))))return alert('Bitte Distanz bzw. Wiederholungen und Gewicht prüfen.');
+const total=totalE();
+if(!(total>0))return alert('Bitte eine gültige Gesamtzeit eingeben.');
+if(sumE()>total+1)return alert('Die Splits sind länger als die Gesamtzeit. Korrigiere sie oder wähle „Automatisch aus Splits“.');
+const w=W.find(x=>x.id===E.id);
+Object.assign(w,{done:E.done,total,splits:E.rows.map(r=>r.k==='emom'?{k:r.k,t:rowT(r),kg:r.kg}:{k:r.k,t:rowT(r),d:r.d,kg:WK.includes(r.k)?r.kg:null})});
+save('hx_w',W);E=null;render();scrollTo(0,0);
+}
 function history_(){
 const w=W.find(x=>x.id===view);
+if(E&&E.id===view&&w)return editView();
 if(w){const b=bestTotal(w);let r=0;
 app.innerHTML=`<button onclick="view=null;render()">Zurück</button><h1>${title(w)}</h1><div class="m">${new Date(w.date).toLocaleString('de-DE')}, ${esc(w.cat)}${w.done?'':', abgebrochen'}</div>
 <div class="time">${fmt(w.total)}</div>${w.done&&b!=null?`<p>Zur Bestzeit: ${diff(w.total,b)}</p>`:''}
 ${w.splits.map((s,i)=>`<div class="row"><div>${i+1}. ${label(s.k,sd(s),s.kg)}${s.k==='run'?' #'+ ++r:''}</div><div style="text-align:right"><b>${fmt(s.t)}</b><br>${s.k==='emom'?'':diff(s.t,best(s.k,w.cat,sd(s),s.kg??null,w.id))}</div></div>`).join('')}
-<p></p><button class="red" onclick="del()">Workout löschen</button>`;return}
+<p><button class="y" onclick="edit()">Workout bearbeiten</button></p><button class="red" onclick="del()">Workout löschen</button>`;return}
 const list=W.filter(x=>(!fc||x.cat===fc)&&(!ft||x.type===ft)).sort((a,b)=>b.date.localeCompare(a.date));
 const types={...TY};W.forEach(x=>types[x.type]=ALL[x.type]);
 app.innerHTML=`<h1>Historie</h1><div class="g"><select onchange="fc=this.value;render()">${opt({'':'Alle Kategorien',...cats},fc)}</select><select onchange="ft=this.value;render()">${opt({'':'Alle Arten',...types},ft)}</select></div>
